@@ -129,6 +129,7 @@
           <button id="btn-nova-lic">+ Nova licença</button>
         </div>
         <div class="erro" id="msg-lic"></div>
+        <div id="vencimentos"></div>
         <div id="lista-lic"></div>
       </section>
 
@@ -390,6 +391,7 @@
       if (res.status === 401) return irParaLogin();
       const linhas = await res.json();
       await carregarCatalogo();
+      carregarVencimentos();
       if (!linhas.length) return ($('#lista-lic').innerHTML = '<div class="empty">Nenhuma licença.</div>');
       $('#lista-lic').innerHTML = `<table><thead><tr>
           <th>Cliente</th><th>Produto</th><th>Plano</th><th>Chave</th><th>Vigência</th><th>Situação</th><th></th></tr></thead>
@@ -400,6 +402,48 @@
       $$('[data-plano-lic]').forEach((b) => (b.onclick = () => abrirPlano(JSON.parse(b.dataset.planoLic))));
       $$('[data-grupo-lic]').forEach((b) => (b.onclick = () => abrirGrupo(JSON.parse(b.dataset.grupoLic))));
       $$('[data-del-lic]').forEach((b) => (b.onclick = () => removerLic(b.dataset.delLic)));
+    }
+
+    /* ---------- vencendo em breve (licenças + cortesias sem chave) ---------- */
+    const VENC_DIAS = 7;
+    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+    async function carregarVencimentos() {
+      const res = await api('/admin/vencimentos?dias=' + VENC_DIAS);
+      if (!res.ok) return ($('#vencimentos').innerHTML = '');
+      const { licencas, cortesias } = await res.json();
+      if (!licencas.length && !cortesias.length) return ($('#vencimentos').innerHTML = '');
+      const hoje = new Date().toISOString().slice(0, 10);
+      const quandoLic = (l) => {
+        if (l.fim >= hoje) {
+          const n = Number(l.dias_para_fim);
+          return `<span class="pill ${n <= 3 ? 'em_contato' : 'novo'}">${n === 0 ? 'Vence hoje' : 'Vence em ' + plural(n, 'dia', 'dias')}</span>
+            <br><span class="muted">fim ${fmtData(l.fim)} · bloqueia ${fmtData(l.bloqueia_em)}</span>`;
+        }
+        return `<span class="pill tolerancia">Em tolerância</span><br><span class="muted">venceu ${fmtData(l.fim)} · bloqueia ${fmtData(l.bloqueia_em)}</span>`;
+      };
+      const linhasLic = licencas.map((l) => {
+        const j = JSON.stringify(l).replace(/"/g, '&quot;');
+        return `<tr>
+          <td><b>${l.cliente_nome}</b><br><span class="muted">${l.cliente_cnpj}</span></td>
+          <td>Licença ${PLANO_LABEL[l.plano] || l.plano}<br><code>${l.chave}</code></td>
+          <td>${quandoLic(l)}</td>
+          <td style="white-space:nowrap"><button class="sm" data-venc-renovar="${j}">Renovar</button></td></tr>`;
+      });
+      const linhasCort = cortesias.map((l) => {
+        const j = JSON.stringify(l).replace(/"/g, '&quot;');
+        return `<tr>
+          <td><b>${l.cnpj}</b>${l.razao_social ? `<br><span class="muted">${l.razao_social}</span>` : ''}</td>
+          <td>Cortesia sem chave<br><span class="muted">${LEAD_SIT_LABEL[l.situacao] || l.situacao}</span></td>
+          <td>${celulaCortesia(l)}</td>
+          <td style="white-space:nowrap"><button class="sm ghost" data-venc-lead="${j}">Editar</button></td></tr>`;
+      });
+      const total = licencas.length + cortesias.length;
+      $('#vencimentos').innerHTML = `<div class="painel" style="margin-bottom:14px">
+        <h4>Vencendo nos próximos ${VENC_DIAS} dias · ${plural(total, 'item', 'itens')}</h4>
+        <table><thead><tr><th>Cliente</th><th>O quê</th><th>Quando</th><th></th></tr></thead>
+        <tbody>${linhasLic.concat(linhasCort).join('')}</tbody></table></div>`;
+      $$('[data-venc-renovar]').forEach((b) => (b.onclick = () => abrirRenovar(JSON.parse(b.dataset.vencRenovar))));
+      $$('[data-venc-lead]').forEach((b) => (b.onclick = () => abrirLead(JSON.parse(b.dataset.vencLead))));
     }
     const PRODUTO_LABEL = { gassflow_bpm: 'GassFlow! BPM', bpo_fopag: 'BPO FOPAG GASS' };
 
@@ -795,7 +839,7 @@
         method: 'PATCH',
         body: JSON.stringify({ razao_social: f.razao_social.value, situacao: f.situacao.value, observacao: f.observacao.value })
       });
-      if (res.ok) { $('#dlg-lead').close(); carregarLeads(); }
+      if (res.ok) { $('#dlg-lead').close(); carregarLeads(); carregarVencimentos(); }
       else $('#dlg-lead-erro').textContent = erros(await res.json().catch(() => null));
     };
     async function removerLead(id) {

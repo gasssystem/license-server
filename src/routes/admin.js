@@ -445,6 +445,49 @@ adminRouter.delete('/licencas/:id/cnpjs/:cnpjId', async (req, res, next) => {
 
 const LEAD_SITUACOES = ['novo', 'em_contato', 'cliente', 'descartado'];
 
+/**
+ * GET /api/v1/admin/vencimentos?dias=7
+ * O que vai bloquear em breve, para agir antes do cliente travar:
+ *  - licencas: ativas com fim nos próximos N dias, ou já vencidas mas ainda
+ *    na tolerância (bloqueia_em = fim + tolerancia_dias). Full não entra.
+ *  - cortesias: instalações sem chave cuja cortesia acaba nos próximos N dias
+ *    (ignora leads já marcados como cliente/descartado).
+ */
+adminRouter.get('/vencimentos', async (req, res, next) => {
+  try {
+    const dias = Math.min(90, Math.max(1, Math.trunc(Number(req.query.dias)) || 7));
+    const licencas = await q(
+      `SELECT licencas.*,
+              DATE_FORMAT(fim + INTERVAL tolerancia_dias DAY, '%Y-%m-%d') AS bloqueia_em,
+              DATEDIFF(fim, CURDATE()) AS dias_para_fim
+       FROM licencas
+       WHERE status = 'ativa' AND fim IS NOT NULL
+         AND fim + INTERVAL tolerancia_dias DAY >= CURDATE()
+         AND fim <= CURDATE() + INTERVAL :dias DAY
+       ORDER BY fim, cliente_nome`,
+      { dias }
+    );
+    const cortesias = await q(
+      `SELECT leads.*, DATEDIFF(cortesia_fim, CURDATE()) AS cortesia_restante
+       FROM leads
+       WHERE cortesia_fim BETWEEN CURDATE() AND CURDATE() + INTERVAL :dias DAY
+         AND situacao NOT IN ('cliente', 'descartado')
+       ORDER BY cortesia_fim, cnpj`,
+      { dias }
+    );
+    res.json({
+      dias,
+      licencas: licencas.map((lic) => ({
+        ...lic,
+        veredito: avaliarLicenca(lic, { avisoAntecedenciaDias: config.avisoAntecedenciaDias })
+      })),
+      cortesias
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /* GET /api/v1/admin/leads?situacao=&q= */
 adminRouter.get('/leads', async (req, res, next) => {
   try {
