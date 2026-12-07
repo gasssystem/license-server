@@ -38,6 +38,11 @@ const MODULOS = [
     ]
   },
   {
+    codigo: 'producao',
+    nome: 'Produção',
+    funcionalidades: [{ codigo: 'industrializacao', nome: 'Industrialização' }]
+  },
+  {
     codigo: 'envios',
     nome: 'Envios',
     funcionalidades: [{ codigo: 'documentos', nome: 'Envio de Documentos' }]
